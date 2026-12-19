@@ -34,7 +34,7 @@ nav button{background:transparent;color:var(--cream);box-shadow:inset 0 0 0 1px 
 nav button[aria-current=true]{background:var(--cream);color:#111}
 </style>
 <header><div class="in"><h1>Darts <b>Counter</b></h1>
-<nav><button id="t-spiel">Spiel</button><button id="t-kamera">Kamera</button><button id="t-setup">Neues Spiel</button></nav></div></header>
+<nav><button id="t-spiel">Spiel</button><button id="t-kamera">Kamera</button><button id="t-setup">Neues Spiel</button><button id="t-link">Verbinden</button></nav></div></header>
 
 <main>
 <style>
@@ -89,6 +89,18 @@ label{display:grid;gap:4px;font-size:14px;color:var(--mute)}
 <p class="msg" id="last"></p>
 </div>
 </div>
+</section>
+
+<section id="link" class="panel hide">
+<h2 style="font-size:32px">Zwei Geräte verbinden</h2>
+<p style="margin:6px 0 0;color:var(--mute)">Das Tablet filmt das Board und erkennt die Pfeile, das Handy zeigt den Spielstand und dient als Fernbedienung. Beide Geräte brauchen Internet.</p>
+<div class="grid2" style="margin-top:16px">
+<div><p class="step" style="margin:0 0 8px">Tablet (Kamera)</p><button class="pri" id="lhost">Dieses Gerät ist die Kamera</button>
+<div class="num" id="lcode" style="font-size:72px;letter-spacing:6px;margin-top:8px"></div></div>
+<div><p class="step" style="margin:0 0 8px">Handy (Anzeige)</p><label>Code vom Tablet<input id="lin" inputmode="numeric" maxlength="4" placeholder="z. B. 4821"></label>
+<p style="margin:8px 0 0"><button class="pri" id="ljoin">Verbinden</button></p></div>
+</div>
+<p class="msg" id="lstat" style="font-size:16px;color:var(--ink)"></p>
 </section>
 
 <style>
@@ -179,10 +191,13 @@ function save(){try{localStorage.setItem('dc_game',JSON.stringify(G))}catch(e){}
 function newGame(){
   const names=['p1','p2','p3','p4'].map(i=>$(i).value.trim()).filter(Boolean);
   if(!names.length)names.push('Spieler 1');
-  const start=+$('mode').value;
-  G={start,dout:$('dout').checked,cur:0,turn:[],last:'',win:null,
-     players:names.map(n=>({n,s:start,darts:0,hist:[]}))};
-  U=[];tab('spiel');render();
+  act({t:'new',s:{names,start:+$('mode').value,dout:$('dout').checked}});
+  if(G||role==='remote')tab('spiel');
+}
+function startGame(s){
+  G={start:s.start,dout:s.dout,cur:0,turn:[],last:'',win:null,
+     players:s.names.map(n=>({n,s:s.start,darts:0,hist:[]}))};
+  U=[];needRef=false;if(src&&Hi){ref=frame();det=null;mark=null}render();if(src)stepText();
 }
 function rematch(){
   G.players.forEach(p=>{p.s=G.start;p.darts=0;p.hist=[]});
@@ -211,15 +226,16 @@ function undo(){if(U.length){G=JSON.parse(U.pop());render();}}
 const avg=p=>p.darts?((G.start-p.s)/p.darts*3).toFixed(1):'–';
 
 function render(){
-  save();
-  if(!G){tab('setup');return}
+  if(role!=='remote')save();
+  broadcast();
+  if(!G){if(role!=='host')tab('setup');return}
   const cur=pl();
   $('players').innerHTML=G.players.map((p,i)=>{
     const live=i===G.cur&&!G.win?p.s-sum(G.turn):p.s;
     return`<div class="pl${i===G.cur&&!G.win?' on':''}"><strong>${esc(p.n)}</strong><div class="num">${live}</div>
     <small>Ø ${avg(p)} · Letzte: ${p.hist.length?p.hist[p.hist.length-1]:'–'} · Darts: ${p.darts}</small></div>`}).join('');
   $('winbox').innerHTML=G.win?`<div class="win"><div><div class="num">${esc(G.win)} gewinnt!</div>Ø ${avg(G.players.find(p=>p.n===G.win))}</div><button id="again" class="pri" style="background:#111">Revanche</button></div>`:'';
-  if(G.win)$('again').onclick=rematch;
+  if(G.win)$('again').onclick=()=>act({t:'again'});
   const slots=$('slots').children;
   for(let i=0;i<3;i++)slots[i].textContent=G.turn[i]?G.turn[i].l:'';
   const rem=cur.s-sum(G.turn),left=3-G.turn.length;
@@ -236,19 +252,59 @@ $('board').addEventListener('click',e=>{
   const m=document.createElementNS('http://www.w3.org/2000/svg','circle');
   m.setAttribute('cx',b.x);m.setAttribute('cy',b.y);m.setAttribute('r',5);m.setAttribute('fill','#ffd34d');m.setAttribute('stroke','#111');
   $('marks').appendChild(m);setTimeout(()=>m.remove(),900);
-  addDart(hit(b.x,b.y));
+  act({t:'dart',d:hit(b.x,b.y)});
 });
-$('miss').onclick=()=>addDart({l:'0',v:0,d:false});
-$('undo').onclick=undo;
-$('endturn').onclick=()=>{if(G&&!G.win&&G.turn.length){U.push(JSON.stringify(G));endTurn(false,true);render();}};
+$('miss').onclick=()=>act({t:'dart',d:{l:'0',v:0,d:false}});
+$('undo').onclick=()=>act({t:'undo'});
+$('endturn').onclick=()=>act({t:'end'});
 $('go').onclick=newGame;
 
+/* ---------- Zwei Geräte: Tablet = Kamera, Handy = Anzeige ---------- */
+let role='solo',peer=null,conns=[],rconn=null;
+const lstat=t=>$('lstat').textContent=t;
+function act(a){if(role==='remote'){if(rconn&&rconn.open)rconn.send(a);else lstat('Nicht verbunden.');return}apply(a)}
+function apply(a){
+  if(a.t==='dart'){addDart(a.d);if(src&&Hi&&a.d){ref=frame();det=null;if(G&&G.turn.length===0)needRef=true;stepText()}}
+  else if(a.t==='undo')undo();
+  else if(a.t==='end'){if(G&&!G.win&&G.turn.length){U.push(JSON.stringify(G));endTurn(false,true);needRef=true;render();stepText()}}
+  else if(a.t==='new'){startGame(a.s)}
+  else if(a.t==='again')rematch();
+}
+function broadcast(){if(role==='host')conns.forEach(c=>{if(c.open)c.send({g:G})})}
+function loadPeer(){return window.Peer?Promise.resolve():new Promise((ok,no)=>{const s=document.createElement('script');s.src='https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js';s.onload=ok;s.onerror=()=>no();document.head.appendChild(s)})}
+const peerErr=e=>lstat(e.type==='peer-unavailable'?'Code nicht gefunden – stimmt er, und ist auf dem Tablet „Kamera-Gerät“ offen?':e.type==='browser-incompatible'?'Verbinden geht nur, wenn die App direkt in Safari läuft (nicht in der Claude-App).':'Verbindungsfehler: '+e.type);
+async function startHost(){
+  try{await loadPeer()}catch(e){lstat('Verbindungsdienst nicht erreichbar – Internet prüfen.');return}
+  if(peer)peer.destroy();conns=[];
+  const code=String(Math.floor(1000+Math.random()*9000));
+  peer=new Peer('kdarts-'+code);lstat('Starte …');
+  peer.on('open',()=>{role='host';$('lcode').textContent=code;lstat('Gib diesen Code auf dem Handy ein. Danach hier in den Tab „Kamera“ wechseln.')});
+  peer.on('connection',c=>{conns.push(c);
+    c.on('open',()=>{c.send({g:G});lstat(`Handy verbunden ✓ (Code ${code}). Wechsle jetzt zu „Kamera“.`)});
+    c.on('data',apply);
+    c.on('close',()=>{conns=conns.filter(x=>x!==c);lstat('Handy getrennt.')})});
+  peer.on('error',peerErr);
+}
+async function joinHost(){
+  const code=$('lin').value.replace(/\D/g,'');if(code.length!==4){lstat('Bitte den 4-stelligen Code vom Tablet eingeben.');return}
+  try{await loadPeer()}catch(e){lstat('Verbindungsdienst nicht erreichbar – Internet prüfen.');return}
+  if(peer)peer.destroy();lstat('Verbinde …');
+  peer=new Peer();
+  peer.on('open',()=>{rconn=peer.connect('kdarts-'+code,{reliable:true});
+    rconn.on('open',()=>{role='remote';lstat('Verbunden ✓ – der Spielstand kommt jetzt vom Tablet.')});
+    rconn.on('data',m=>{if(m&&'g' in m){G=m.g;render();if(!$('link').classList.contains('hide')&&G)tab('spiel')}});
+    rconn.on('close',()=>{role='solo';lstat('Verbindung getrennt.')})});
+  peer.on('error',peerErr);
+}
+$('lhost').onclick=startHost;$('ljoin').onclick=joinHost;
+
 /* Tabs */
-function tab(t){['spiel','kamera','setup'].forEach(k=>{$(k).classList.toggle('hide',k!==t);$('t-'+k).setAttribute('aria-current',k===t)});
+function tab(t){['spiel','kamera','setup','link'].forEach(k=>{$(k).classList.toggle('hide',k!==t);$('t-'+k).setAttribute('aria-current',k===t)});
   if(t==='kamera')drawCam();}
 $('t-spiel').onclick=()=>G?tab('spiel'):tab('setup');
 $('t-kamera').onclick=()=>tab('kamera');
 $('t-setup').onclick=()=>tab('setup');
+$('t-link').onclick=()=>tab('link');
 
 /* ---------- Kamera & Kalibrierung ---------- */
 const BP=[[0,-170],[170,0],[0,170],[-170,0]];
@@ -387,7 +443,7 @@ cv.addEventListener('click',e=>{
   if(!Hi){pts.push([x,y]);if(pts.length===4){setCal(pts);ref=frame();needRef=false;$('cammsg').textContent='Kalibrierung gespeichert, Bild als Referenz übernommen. Passen die gelben Linien? Sonst „Neu kalibrieren“.'}stepText();drawCam();return}
   const[bx,by]=ap(Hi,x,y),d=hit(bx,by);mark=[x,y];det=null;drawCam();
   if(!G||G.win){$('cammsg').textContent=`Getippt: ${d.l} – starte erst ein Spiel, dann wird es eingetragen.`;return}
-  const who=pl().n;addDart(d);ref=frame();
+  const who=pl().n;apply({t:'dart',d});needRef=false;
   $('cammsg').textContent=`${d.l} für ${who} eingetragen (${d.v} Punkte).`;afterDart();stepText();
 });
 $('recal').onclick=()=>{pts=[];Hi=Hb=null;mark=null;det=null;ref=null;try{localStorage.removeItem('dc_cal')}catch(e){}$('cammsg').textContent='';stepText();drawCam()};
