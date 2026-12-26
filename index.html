@@ -122,7 +122,11 @@ label{display:grid;gap:4px;font-size:14px;color:var(--mute)}
 <button id="camundo">Rückgängig</button>
 <button id="recal">Neu kalibrieren</button>
 </div>
-<label class="check" style="margin-top:12px"><input type="checkbox" id="auto" checked> Pfeile automatisch erkennen</label>
+<div class="grid2" style="margin-top:12px;align-items:end">
+<label class="check"><input type="checkbox" id="auto" checked> Pfeile automatisch erkennen</label>
+<label>Wo steht die Kamera? (vom Spieler aus gesehen)<select id="campos">
+<option value="rechts" selected>Rechts vom Board</option><option value="rechts-unten">Rechts unterhalb</option><option value="unten">Mittig unterhalb</option><option value="links-unten">Links unterhalb</option><option value="links">Links vom Board</option><option value="auto">Automatisch raten</option></select></label>
+</div>
 <p class="step" id="step">Mach zuerst ein Foto vom Board.</p>
 <div class="stage" id="stage"><p>Noch kein Bild</p><canvas id="cv" class="hide" tabindex="0" aria-label="Kamerabild des Boards"></canvas></div>
 <p class="msg" id="cammsg"></p>
@@ -355,30 +359,50 @@ function detect(a,b){
   if(!c)return{code:'out',err:'Board nicht im Bild – bitte neu kalibrieren.'};
   const f=sa/sb,D=new Float32Array(n);let s1=0,s2=0;
   for(let i=0;i<n;i++)if(m[i]){const j=i*4,v=Math.abs(a.d[j]-b.d[j]*f)+Math.abs(a.d[j+1]-b.d[j+1]*f)+Math.abs(a.d[j+2]-b.d[j+2]*f);D[i]=v;s1+=v;s2+=v*v}
-  const mean=s1/c,sd=Math.sqrt(Math.max(0,s2/c-mean*mean)),thr=Math.max(45,mean+3.5*sd);
-  const bin=new Uint8Array(n);let on=0;
-  for(let i=0;i<n;i++)if(m[i]&&D[i]>thr){bin[i]=1;on++}
+  const mean=s1/c,sd=Math.sqrt(Math.max(0,s2/c-mean*mean)),thr=Math.max(35,mean+3*sd);
+  let bin=new Uint8Array(n),on=0;
+  for(let i=0;i<n;i++)if(m[i]&&D[i]>thr){
+    // Schatten: gleichmäßig etwas dunkler, Farbe bleibt gleich -> ignorieren
+    const j=i*4,r0=(b.d[j]*f+1)/(a.d[j]+1),r1=(b.d[j+1]*f+1)/(a.d[j+1]+1),r2=(b.d[j+2]*f+1)/(a.d[j+2]+1);
+    const lo=Math.min(r0,r1,r2),hi=Math.max(r0,r1,r2);
+    if(lo>.45&&hi<.93&&hi-lo<.12)continue;
+    bin[i]=1;on++}
   if(on>c*.15)return{code:'big',err:'Zu viel Veränderung – wurde die Kamera bewegt oder das Licht verändert? Tippe „Referenz neu“.'};
+  // Lücken schließen (dünner Schaft), damit Pfeil ein Stück bleibt
+  const dil=new Uint8Array(n);
+  for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){const i=y*w+x;if(bin[i]){dil[i]=dil[i-1]=dil[i+1]=dil[i-w]=dil[i+w]=dil[i-w-1]=dil[i-w+1]=dil[i+w-1]=dil[i+w+1]=1}}
+  bin=dil;
   // größte zusammenhängende Fläche
   const lab=new Int32Array(n),st=[];let best=[],id=0;
   for(let i=0;i<n;i++){if(!bin[i]||lab[i])continue;id++;const comp=[];st.push(i);lab[i]=id;
     while(st.length){const p=st.pop();comp.push(p);const x=p%w,y=(p/w)|0;
       for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const X=x+dx,Y=y+dy;if(X<0||Y<0||X>=w||Y>=h)continue;const q=Y*w+X;if(bin[q]&&!lab[q]){lab[q]=id;st.push(q)}}}
     if(comp.length>best.length)best=comp}
-  if(best.length<40)return{code:'none',err:'Kein neuer Pfeil gefunden. Antippen im Bild trägt ihn manuell ein.'};
+  if(best.length<45)return{code:'none',err:'Kein neuer Pfeil gefunden. Antippen im Bild trägt ihn manuell ein.'};
   // Hauptachse des Pfeils (PCA)
   let mx=0,my=0;for(const p of best){mx+=p%w;my+=(p/w)|0}mx/=best.length;my/=best.length;
   let cxx=0,cyy=0,cxy=0;for(const p of best){const x=p%w-mx,y=((p/w)|0)-my;cxx+=x*x;cyy+=y*y;cxy+=x*y}
   const ang=.5*Math.atan2(2*cxy,cxx-cyy),ux=Math.cos(ang),uy=Math.sin(ang);
   const T=best.map(p=>{const x=p%w-mx,y=((p/w)|0)-my;return[x*ux+y*uy,-x*uy+y*ux,p%w,(p/w)|0]});
   let t0=Infinity,t1=-Infinity;for(const q of T){if(q[0]<t0)t0=q[0];if(q[0]>t1)t1=q[0]}
-  const L=t1-t0||1,spread=lo=>{let a=Infinity,b=-Infinity;for(const q of T)if(lo?q[0]<t0+.2*L:q[0]>t1-.2*L){if(q[1]<a)a=q[1];if(q[1]>b)b=q[1]}return b-a};
-  const lowTip=spread(true)<=spread(false);  // Spitze = schmaleres Ende, Flights sind breit
-  const ends=T.filter(q=>lowTip?q[0]<=t0+.03*L:q[0]>=t1-.03*L);
-  let tx=0,ty=0;for(const q of ends){tx+=q[2];ty+=q[3]}tx/=ends.length;ty/=ends.length;
-  const ex=lowTip?mx+t1*ux:mx+t0*ux,ey=lowTip?my+t1*uy:my+t0*uy;
-  return{tip:[tx/k,ty/k],tail:[ex/k,ey/k]};
+  const L=t1-t0||1;
+  const endPt=lo=>{let x=0,y=0,c=0;for(const q of T)if(lo?q[0]<=t0+.04*L:q[0]>=t1-.04*L){x+=q[2];y+=q[3];c++}return[x/c/k,y/c/k]};
+  const E0=endPt(true),E1=endPt(false);
+  let lowTip;
+  const dir=CAMDIR[camPos()];
+  if(dir){
+    // Der Flight ragt aus dem Board – auf die Scheibe projiziert landet er weiter weg von der Kamera.
+    // Die Spitze ist also das Ende, das (in Board-Koordinaten) näher an der Kamera-Seite liegt.
+    const p0=ap(Hi,E0[0],E0[1]),p1=ap(Hi,E1[0],E1[1]);
+    lowTip=p0[0]*dir[0]+p0[1]*dir[1]>=p1[0]*dir[0]+p1[1]*dir[1];
+  }else{
+    const spread=lo=>{let a=Infinity,b=-Infinity;for(const q of T)if(lo?q[0]<t0+.2*L:q[0]>t1-.2*L){if(q[1]<a)a=q[1];if(q[1]>b)b=q[1]}return b-a};
+    lowTip=spread(true)<=spread(false);
+  }
+  return lowTip?{tip:E0,tail:E1}:{tip:E1,tail:E0};
 }
+const CAMDIR={rechts:[1,0],'rechts-unten':[.71,.71],unten:[0,1],'links-unten':[-.71,.71],links:[-1,0],auto:null};
+function camPos(){const v=$('campos').value;return v in CAMDIR?v:'rechts'}
 /* Live: warten bis Bewegung aufhört, dann vergleichen */
 let lastF=null,moving=false,stillAt=0,timer=0;
 function liveTick(){
@@ -451,6 +475,8 @@ $('setref').onclick=()=>{if(!src||!Hi)return;ref=frame();needRef=false;det=null;
 $('camundo').onclick=()=>{undo();needRef=false;if(src&&Hi)ref=frame();det=null;mark=null;$('cammsg').textContent='Letzter Wurf entfernt. Richtige Stelle im Bild antippen.';stepText();drawCam()};
 $('shot').onclick=autoStep;
 $('auto').onchange=stepText;
+try{const v=localStorage.getItem('dc_campos');if(v)$('campos').value=v}catch(e){}
+$('campos').onchange=()=>{try{localStorage.setItem('dc_campos',$('campos').value)}catch(e){}};
 $('photo').addEventListener('change',e=>{
   const f=e.target.files[0];if(!f)return;
   if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}
