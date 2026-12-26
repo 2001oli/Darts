@@ -448,12 +448,15 @@ const hasCam2=()=>role==='host'&&conns.some(c=>c.open&&c.cam2);
 function waitCam2(own){
   if(!hasCam2()){finish(own,null);return}
   if(pend2){clearTimeout(pend2.timer);const o=pend2;pend2=null;finish(own,o);return}
-  wait1={own,timer:setTimeout(()=>{const w=wait1;wait1=null;if(w)finish(w.own,null)},1600)};
+  wait1={own,timer:setTimeout(()=>{const w=wait1;wait1=null;if(w)finish(w.own,null)},3000)};
 }
+let lastFin=0;
 function onCam2(a){
   if(wait1){clearTimeout(wait1.timer);const w=wait1;wait1=null;finish(w.own,a);return}
+  // zu spät angekommen: Tablet hat diesen Wurf schon eingetragen -> nicht doppelt zählen
+  if(performance.now()-lastFin<4000||a.none)return;
   if(pend2)clearTimeout(pend2.timer);
-  pend2=a;a.timer=setTimeout(()=>{const o=pend2;pend2=null;if(o)finish(null,o)},1600);
+  pend2=a;a.timer=setTimeout(()=>{const o=pend2;pend2=null;if(o)finish(null,o)},3000);
 }
 function cross(ax,ay,bx,by){return ax*by-ay*bx}
 function segDist(p,a,b){const vx=b[0]-a[0],vy=b[1]-a[1],L=vx*vx+vy*vy||1;let t=((p[0]-a[0])*vx+(p[1]-a[1])*vy)/L;t=Math.max(0,Math.min(1,t));return Math.hypot(p[0]-a[0]-t*vx,p[1]-a[1]-t*vy)}
@@ -471,6 +474,7 @@ function intersect(a0,a1,b0,b1){
   return X;
 }
 function finish(own,o){
+  lastFin=performance.now();
   const ob=o&&!o.none&&o.seg?o:null;let tip=null,how='';
   if(own&&ob){const X=intersect(own.b0,own.b1,ob.seg[0],ob.seg[1]);if(X){tip=X;how='beide Kameras'}}
   if(!tip&&own){tip=own.tipB;how='Tablet'}
