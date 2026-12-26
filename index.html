@@ -399,7 +399,8 @@ function detect(a,b){
     const spread=lo=>{let a=Infinity,b=-Infinity;for(const q of T)if(lo?q[0]<t0+.2*L:q[0]>t1-.2*L){if(q[1]<a)a=q[1];if(q[1]>b)b=q[1]}return b-a};
     lowTip=spread(true)<=spread(false);
   }
-  return lowTip?{tip:E0,tail:E1}:{tip:E1,tail:E0};
+  const pix=[];for(let i=0;i<best.length;i+=2){const q=best[i];pix.push([(q%w)/k,((q/w)|0)/k])}
+  return lowTip?{tip:E0,tail:E1,pix,k}:{tip:E1,tail:E0,pix,k};
 }
 const CAMDIR={rechts:[1,0],'rechts-unten':[.71,.71],unten:[0,1],'links-unten':[-.71,.71],links:[-1,0],auto:null};
 function camPos(){const v=$('campos').value;return v in CAMDIR?v:'rechts'}
@@ -425,7 +426,7 @@ function settle(cur){
   det=r;mark=r.tip;ref=cur;
   const[bx,by]=ap(Hi,r.tip[0],r.tip[1]),d=hit(bx,by);
   if(!G||G.win){$('cammsg').textContent=`Erkannt: ${d.l} – starte erst ein Spiel.`;return}
-  const who=pl().n;addDart(d);$('cammsg').textContent=`Erkannt: ${d.l} für ${who}.`;afterDart();stepText();
+  const who=pl().n,o=hit(...ap(Hi,r.tail[0],r.tail[1]));addDart(d);$('cammsg').textContent=`Erkannt: ${d.l} für ${who} (grüner Punkt). Anderes Ende, blauer Punkt: ${o.l}.`;afterDart();stepText();
 }
 function afterDart(){if(G&&G.turn.length===0){needRef=true;$('cammsg').textContent+=' Aufnahme vorbei – Pfeile ziehen.'}}
 function autoStep(){
@@ -456,7 +457,11 @@ function drawCam(){
     [R.ob,R.ti,R.to,R.di,R.do].forEach(r=>{cx.beginPath();for(let k=0;k<=72;k++){const a=k/72*2*Math.PI,[x,y]=ap(Hb,r*Math.sin(a),-r*Math.cos(a));k?cx.lineTo(x,y):cx.moveTo(x,y)}cx.stroke()});
     for(let i=0;i<20;i++){const a=(i*18+9)*Math.PI/180,[x1,y1]=ap(Hb,R.ob*Math.sin(a),-R.ob*Math.cos(a)),[x2,y2]=ap(Hb,R.do*Math.sin(a),-R.do*Math.cos(a));cx.beginPath();cx.moveTo(x1,y1);cx.lineTo(x2,y2);cx.stroke()}
   }
-  if(det){cx.strokeStyle='#ff3b3b';cx.lineWidth=lw*1.5;cx.beginPath();cx.moveTo(det.tail[0],det.tail[1]);cx.lineTo(det.tip[0],det.tip[1]);cx.stroke();cx.lineWidth=lw}
+  if(det){
+    if(det.pix){cx.fillStyle='rgba(255,40,200,.55)';const z=Math.max(1,1/det.k);for(const[x,y]of det.pix)cx.fillRect(x-z,y-z,2*z,2*z)}
+    cx.strokeStyle='#ff3b3b';cx.lineWidth=lw*1.5;cx.beginPath();cx.moveTo(det.tail[0],det.tail[1]);cx.lineTo(det.tip[0],det.tip[1]);cx.stroke();cx.lineWidth=lw;
+    cx.fillStyle='#2f7bff';cx.beginPath();cx.arc(det.tail[0],det.tail[1],lw*5,0,7);cx.fill();
+    cx.fillStyle='#21d07a';cx.beginPath();cx.arc(det.tip[0],det.tip[1],lw*5,0,7);cx.fill()}
   cx.fillStyle='#ffd34d';cx.strokeStyle='#111';
   (Hi?[]:pts).concat(mark?[mark]:[]).forEach(([x,y])=>{cx.beginPath();cx.arc(x,y,lw*4,0,7);cx.fill();cx.stroke()});
   if(src.tagName==='VIDEO')raf=requestAnimationFrame(drawCam);
